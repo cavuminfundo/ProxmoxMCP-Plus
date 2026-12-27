@@ -115,6 +115,46 @@
             "description": "Read per-node CPU, memory, storage and recent disk/network metrics"
         },
         {
+            "name": "get_apt_updates",
+            "description": "Get list of available APT package updates for a specific Proxmox node"
+        },
+        {
+            "name": "refresh_apt_repositories",
+            "description": "Refresh APT package repositories (apt-get update) for a specific Proxmox node"
+        },
+        {
+            "name": "upgrade_apt_packages",
+            "description": "Trigger an APT package upgrade (apt-get dist-upgrade) via Proxmox PVE API for a node (high-risk; supports optional approval_token)"
+        },
+        {
+            "name": "get_node_disks",
+            "description": "List physical disks, partitions, size, and wearout status on a Proxmox node"
+        },
+        {
+            "name": "get_smart_status",
+            "description": "Get SMART health attributes, temperature, and wearout info for a disk"
+        },
+        {
+            "name": "get_node_journal",
+            "description": "Get recent systemd journal logs from a Proxmox host node"
+        },
+        {
+            "name": "get_node_services",
+            "description": "List systemd services and running status on a Proxmox node"
+        },
+        {
+            "name": "restart_node_service",
+            "description": "Restart a systemd service on a Proxmox node (high-risk; supports optional approval_token)"
+        },
+        {
+            "name": "get_node_network",
+            "description": "Get network interfaces configuration for a Proxmox node"
+        },
+        {
+            "name": "get_node_tasks",
+            "description": "Get history of active and recent tasks executed on a Proxmox node"
+        },
+        {
             "name": "get_vms",
             "description": "List all virtual machines across the cluster"
         },
@@ -144,7 +184,11 @@
         },
         {
             "name": "update_vm_config",
-            "description": "Update sizing, cloud-init, boot media, networking and firmware of an existing QEMU virtual machine"
+            "description": "Update sizing (including balloon), cloud-init, boot media, networking and firmware of an existing QEMU virtual machine"
+        },
+        {
+            "name": "resize_vm_disk",
+            "description": "Resize or extend a virtual machine disk (high-risk; supports optional approval_token)"
         },
         {
             "name": "update_vm_resources",
@@ -249,6 +293,10 @@
         {
             "name": "update_container_resources",
             "description": "Update CPU/Memory/Disk for an LXC container"
+        },
+        {
+            "name": "resize_container_disk",
+            "description": "Resize or extend an LXC container disk (high-risk; supports optional approval_token)"
         },
         {
             "name": "create_container",
@@ -377,6 +425,34 @@
         {
             "name": "list_pending_approvals",
             "description": "List high-risk operations waiting for human approval"
+        },
+        {
+            "name": "pbs_get_datastores",
+            "description": "List Proxmox Backup Server (PBS) datastores and their usage status."
+        },
+        {
+            "name": "pbs_get_tasks",
+            "description": "List recent or running tasks on Proxmox Backup Server (PBS)."
+        },
+        {
+            "name": "pbs_get_task_log",
+            "description": "Read log lines for a specific Proxmox Backup Server (PBS) task UPID."
+        },
+        {
+            "name": "pbs_get_disks",
+            "description": "List physical disks detected on Proxmox Backup Server (PBS)."
+        },
+        {
+            "name": "pbs_get_zfs",
+            "description": "List ZFS pools and pool health status on Proxmox Backup Server (PBS)."
+        },
+        {
+            "name": "pbs_verify_datastore",
+            "description": "Start a non-destructive verify job on a Proxmox Backup Server (PBS) datastore (high-risk; supports optional approval_token)."
+        },
+        {
+            "name": "pbs_scrub_zfs",
+            "description": "Start a non-destructive ZFS scrub on a Proxmox Backup Server (PBS) pool (high-risk; supports optional approval_token)."
         }
     ],
     "keywords": [

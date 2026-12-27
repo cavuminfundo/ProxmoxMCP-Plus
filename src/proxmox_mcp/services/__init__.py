@@ -10,6 +10,7 @@ from .builtin_tool_plugins import (
     ImageToolsPlugin,
     JobsToolsPlugin,
     LogToolsPlugin,
+    PBSToolsPlugin,
     SnapshotToolsPlugin,
     VMToolsPlugin,
 )
@@ -29,4 +30,5 @@ __all__ = [
     "ImageToolsPlugin",
     "BackupToolsPlugin",
     "LogToolsPlugin",
+    "PBSToolsPlugin",
 ]

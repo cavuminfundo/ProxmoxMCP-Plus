@@ -1,6 +1,7 @@
 """Target-aware tool execution, authorization and outcome metrics."""
 from __future__ import annotations
 
+import inspect
 import time
 from functools import partial
 from typing import Any, Awaitable, Callable
@@ -24,7 +25,16 @@ _READ_ONLY_TOOLS = {
     "get_container_config", "get_container_ip", "list_snapshots", "list_isos", "list_templates",
     "list_backups", "get_node_syslog", "get_task_log", "get_cluster_log", "get_node_firewall_log",
     "get_guest_firewall_log", "get_approval_status", "list_pending_approvals",
+    "get_apt_updates", "get_node_disks", "get_smart_status", "get_node_journal",
+    "get_node_services", "get_node_network", "get_node_tasks",
+    "pbs_get_datastores", "pbs_get_tasks", "pbs_get_task_log", "pbs_get_disks", "pbs_get_zfs",
 }
+
+
+def _resolve_target(registry: Any, target: str | None, expected_service: str | None) -> Any:
+    if "expected_service" in inspect.signature(registry.resolve).parameters:
+        return registry.resolve(target, expected_service=expected_service)
+    return registry.resolve(target)
 
 
 def _approval_queued(server: Any, decision: Any) -> bool:
@@ -101,6 +111,7 @@ class RegistryPluginBase(ToolRegistryPlugin):
         handler_factory: Callable[[Any], Callable[..., Any]],
         *,
         high_risk: bool = False,
+        expected_service: str | None = "PVE",
     ) -> Callable[..., Any]:
         def wrapped(*args: Any, **kwargs: Any) -> Any:
             start = time.perf_counter()
@@ -110,7 +121,7 @@ class RegistryPluginBase(ToolRegistryPlugin):
             approval_token = kwargs.get("approval_token") or approval_context.get()
             resolved_target = None
             try:
-                resolved_target = server.target_registry.resolve(target)
+                resolved_target = _resolve_target(server.target_registry, target, expected_service)
                 if resolved_target.readonly and tool_name not in _READ_ONLY_TOOLS:
                     raise ValueError(
                         f"Target '{resolved_target.name}' is configured read-only; "
@@ -162,6 +173,7 @@ class RegistryPluginBase(ToolRegistryPlugin):
         handler_factory: Callable[[Any], Callable[..., Awaitable[Any]]],
         *,
         high_risk: bool = False,
+        expected_service: str | None = "PVE",
     ) -> Callable[..., Awaitable[Any]]:
         async def wrapped(*args: Any, **kwargs: Any) -> Any:
             start = time.perf_counter()
@@ -171,7 +183,7 @@ class RegistryPluginBase(ToolRegistryPlugin):
             approval_token = kwargs.get("approval_token") or approval_context.get()
             resolved_target = None
             try:
-                resolved_target = server.target_registry.resolve(target)
+                resolved_target = _resolve_target(server.target_registry, target, expected_service)
                 if resolved_target.readonly and tool_name not in _READ_ONLY_TOOLS:
                     raise ValueError(
                         f"Target '{resolved_target.name}' is configured read-only; "

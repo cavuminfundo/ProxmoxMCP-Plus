@@ -78,6 +78,25 @@ from proxmox_mcp.tools.definitions import (
     UPDATE_VM_RESOURCES_DESC,
     GET_APPROVAL_STATUS_DESC,
     LIST_PENDING_APPROVALS_DESC,
+    GET_APT_UPDATES_DESC,
+    REFRESH_APT_REPOSITORIES_DESC,
+    UPGRADE_APT_PACKAGES_DESC,
+    GET_NODE_DISKS_DESC,
+    GET_SMART_STATUS_DESC,
+    GET_NODE_JOURNAL_DESC,
+    GET_NODE_SERVICES_DESC,
+    RESTART_NODE_SERVICE_DESC,
+    GET_NODE_NETWORK_DESC,
+    GET_NODE_TASKS_DESC,
+    RESIZE_VM_DISK_DESC,
+    RESIZE_CONTAINER_DISK_DESC,
+    PBS_GET_DATASTORES_DESC,
+    PBS_GET_TASKS_DESC,
+    PBS_GET_TASK_LOG_DESC,
+    PBS_GET_DISKS_DESC,
+    PBS_GET_ZFS_DESC,
+    PBS_VERIFY_DATASTORE_DESC,
+    PBS_SCRUB_ZFS_DESC,
 )
 from proxmox_mcp.security.access import client_principal, permitted_targets
 from proxmox_mcp.tools.base import ProxmoxTool
@@ -103,6 +122,10 @@ class CoreToolsPlugin(RegistryPluginBase):
             try:
                 def discover(target: Any) -> dict[str, Any]:
                     probe = probes[target.name]
+                    if target.config.service.upper() == "PBS":
+                        probe._cached_read("health:pbs_datastore", lambda: probe.proxmox.admin.datastore.get())
+                        return {"reachable": True, "nodes": ["localhost"]}
+
                     def fetch_nodes() -> list[Any]:
                         inventory = probe.proxmox.nodes.get()
                         if not isinstance(inventory, list):
@@ -167,6 +190,102 @@ class CoreToolsPlugin(RegistryPluginBase):
                 node=node, target=target,
             )
 
+        @server.tool_registry.tool(description=GET_APT_UPDATES_DESC)
+        def get_apt_updates(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_apt_updates", lambda ts: ts.node_tools.get_apt_updates)(
+                node=node, target=target,
+            )
+
+        @server.tool_registry.tool(description=REFRESH_APT_REPOSITORIES_DESC)
+        def refresh_apt_repositories(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "refresh_apt_repositories", lambda ts: ts.node_tools.refresh_apt_repositories)(
+                node=node, target=target,
+            )
+
+        @server.tool_registry.tool(description=UPGRADE_APT_PACKAGES_DESC)
+        def upgrade_apt_packages(
+            node: Annotated[str, Field(description="Name/ID of node to upgrade (e.g. 'proxmox1')")],
+            approval_token: Annotated[Optional[str], Field(description="Optional approval token for high-risk operations", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "upgrade_apt_packages", lambda ts: ts.node_tools.upgrade_apt_packages, high_risk=True)(
+                node=node, approval_token=approval_token, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_NODE_DISKS_DESC)
+        def get_node_disks(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_node_disks", lambda ts: ts.node_tools.get_node_disks)(
+                node=node, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_SMART_STATUS_DESC)
+        def get_smart_status(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            disk: Annotated[str, Field(description="Disk device identifier (e.g. '/dev/sda', 'nvme0n1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_smart_status", lambda ts: ts.node_tools.get_smart_status)(
+                node=node, disk=disk, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_NODE_JOURNAL_DESC)
+        def get_node_journal(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            last_lines: Annotated[int, Field(description="Number of log lines (default: 100)", ge=1, le=1000, default=100)] = 100,
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_node_journal", lambda ts: ts.node_tools.get_node_journal)(
+                node=node, last_lines=last_lines, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_NODE_SERVICES_DESC)
+        def get_node_services(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_node_services", lambda ts: ts.node_tools.get_node_services)(
+                node=node, target=target,
+            )
+
+        @server.tool_registry.tool(description=RESTART_NODE_SERVICE_DESC)
+        def restart_node_service(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            service: Annotated[str, Field(description="Service name (e.g. 'pve-cluster', 'pveproxy')")],
+            approval_token: Annotated[Optional[str], Field(description="Optional approval token for high-risk operations", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "restart_node_service", lambda ts: ts.node_tools.restart_node_service, high_risk=True)(
+                node=node, service=service, approval_token=approval_token, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_NODE_NETWORK_DESC)
+        def get_node_network(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_node_network", lambda ts: ts.node_tools.get_node_network)(
+                node=node, target=target,
+            )
+
+        @server.tool_registry.tool(description=GET_NODE_TASKS_DESC)
+        def get_node_tasks(
+            node: Annotated[str, Field(description="Name/ID of node to query (e.g. 'proxmox1')")],
+            limit: Annotated[int, Field(description="Maximum task entries (default: 50)", ge=1, le=500, default=50)] = 50,
+            target: Annotated[Optional[str], Field(description="Configured target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "get_node_tasks", lambda ts: ts.node_tools.get_node_tasks)(
+                node=node, limit=limit, target=target,
+            )
+
         @server.tool_registry.tool(description=GET_STORAGE_DESC)
         def get_storage(
             target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
@@ -203,7 +322,7 @@ class JobsToolsPlugin(RegistryPluginBase):
         @server.tool_registry.tool(description="Reconcile an interrupted retry after verifying its remote task or confirming that no task was submitted. Never submits a new operation.")
         def reconcile_job(job_id: str, upid: str | None = None, confirmed_not_submitted: bool = False,
                           approval_token: str | None = None, target: str | None = None) -> Any:
-            return self._wrap_sync(server, "reconcile_job", lambda ts: ts.jobs_tools.reconcile_job)(
+            return self._wrap_sync(server, "reconcile_job", lambda ts: ts.jobs_tools.reconcile_job, expected_service=None)(
                 job_id=job_id, upid=upid, confirmed_not_submitted=confirmed_not_submitted, approval_token=approval_token, target=target)
 
         @server.tool_registry.tool(description=LIST_JOBS_DESC)
@@ -213,7 +332,7 @@ class JobsToolsPlugin(RegistryPluginBase):
             limit: Annotated[int, Field(description="Maximum jobs to return", ge=1, le=500, default=100)] = 100,
             target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
         ) -> Any:
-            return self._wrap_sync(server, "list_jobs", lambda ts: ts.jobs_tools.list_jobs)(
+            return self._wrap_sync(server, "list_jobs", lambda ts: ts.jobs_tools.list_jobs, expected_service=None)(
                 status=status,
                 tool_name=tool_name,
                 limit=limit,
@@ -226,7 +345,7 @@ class JobsToolsPlugin(RegistryPluginBase):
             refresh: Annotated[bool, Field(description="Poll Proxmox before returning", default=False)] = False,
             target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
         ) -> Any:
-            return self._wrap_sync(server, "get_job", lambda ts: ts.jobs_tools.get_job)(
+            return self._wrap_sync(server, "get_job", lambda ts: ts.jobs_tools.get_job, expected_service=None)(
                 job_id=job_id,
                 refresh=refresh,
                 target=target,
@@ -239,14 +358,14 @@ class JobsToolsPlugin(RegistryPluginBase):
             include_audit: Annotated[bool, Field(description="Include historical audit events; disable for bounded polling", default=True)] = True,
             force: Annotated[bool, Field(description="Bypass cached and terminal task state", default=False)] = False,
         ) -> Any:
-            return self._wrap_sync(server, "poll_job", lambda ts: ts.jobs_tools.poll_job)(job_id=job_id, target=target, include_audit=include_audit, force=force)
+            return self._wrap_sync(server, "poll_job", lambda ts: ts.jobs_tools.poll_job, expected_service=None)(job_id=job_id, target=target, include_audit=include_audit, force=force)
 
         @server.tool_registry.tool(description=CANCEL_JOB_DESC)
         def cancel_job(
             job_id: Annotated[str, Field(description="Stable job identifier")],
             target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
         ) -> Any:
-            return self._wrap_sync(server, "cancel_job", lambda ts: ts.jobs_tools.cancel_job)(job_id=job_id, target=target)
+            return self._wrap_sync(server, "cancel_job", lambda ts: ts.jobs_tools.cancel_job, expected_service=None)(job_id=job_id, target=target)
 
         @server.tool_registry.tool(description=RETRY_JOB_DESC)
         def retry_job(
@@ -254,7 +373,7 @@ class JobsToolsPlugin(RegistryPluginBase):
             approval_token: Annotated[Optional[str], Field(description="Optional approval token for high-risk job retries", default=None)] = None,
             target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
         ) -> Any:
-            return self._wrap_sync(server, "retry_job", lambda ts: ts.jobs_tools.retry_job)(
+            return self._wrap_sync(server, "retry_job", lambda ts: ts.jobs_tools.retry_job, expected_service=None)(
                 job_id=job_id, approval_token=approval_token, target=target
             )
 
@@ -405,6 +524,7 @@ class VMToolsPlugin(RegistryPluginBase):
             secure_boot: Annotated[bool, Field(description="Add the EFI disk with Microsoft Secure Boot keys pre-enrolled")] = False,
             tpm: Annotated[bool, Field(description="Add TPM 2.0 state on storage; never replaces tpmstate0")] = False,
             storage: Annotated[Optional[str], Field(description="Storage for a new EFI disk or TPM state (e.g. 'local-lvm')")] = None,
+            balloon: Annotated[Optional[int], Field(description="Minimum/target balloon RAM in MiB (0 disables ballooning, must be <= memory)", default=None, ge=0)] = None,
         ) -> Any:
             return self._wrap_sync(server, "update_vm_config", lambda ts: ts.vm_tools.update_vm_config, high_risk=True)(
                 node=node,
@@ -422,6 +542,27 @@ class VMToolsPlugin(RegistryPluginBase):
                 approval_token=approval_token,
                 iso_volume=iso_volume, cdrom_device=cdrom_device, boot_order=boot_order, network_bridge=network_bridge,
                 bios=bios, efi_disk=efi_disk, secure_boot=secure_boot, tpm=tpm, storage=storage,
+                balloon=balloon,
+                target=target,
+            )
+
+        @server.tool_registry.tool(description=RESIZE_VM_DISK_DESC)
+        def resize_vm_disk(
+            node: Annotated[str, Field(description="Host node name (e.g. 'pve')")],
+            vmid: Annotated[str, Field(description="VM ID number (e.g. '100')")],
+            disk: Annotated[str, Field(description="Disk identifier to resize (e.g. 'scsi0', 'virtio0', 'sata0', 'ide0')")],
+            size: Annotated[str, Field(description="New size or size increment (e.g. '+10G', '50G')")],
+            digest: Annotated[Optional[str], Field(description="Optional configuration digest", default=None)] = None,
+            approval_token: Annotated[Optional[str], Field(description="Optional approval token for high-risk operations", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "resize_vm_disk", lambda ts: ts.vm_tools.resize_vm_disk, high_risk=True)(
+                node=node,
+                vmid=vmid,
+                disk=disk,
+                size=size,
+                digest=digest,
+                approval_token=approval_token,
                 target=target,
             )
 
@@ -687,6 +828,26 @@ class ContainerToolsPlugin(RegistryPluginBase):
                 disk_gb=disk_gb,
                 disk=disk,
                 format_style=format_style,
+                target=target,
+            )
+
+        @server.tool_registry.tool(description=RESIZE_CONTAINER_DISK_DESC)
+        def resize_container_disk(
+            node: Annotated[str, Field(description="Host node name (e.g. 'pve')")],
+            vmid: Annotated[str, Field(description="Container ID number (e.g. '100')")],
+            size: Annotated[str, Field(description="New size or size increment (e.g. '+10G', '20G')")],
+            disk: Annotated[str, Field(description="Disk identifier to resize (default: 'rootfs')", default="rootfs")] = "rootfs",
+            digest: Annotated[Optional[str], Field(description="Optional configuration digest", default=None)] = None,
+            approval_token: Annotated[Optional[str], Field(description="Optional approval token for high-risk operations", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured target name; required when multiple targets exist", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "resize_container_disk", lambda ts: ts.container_tools.resize_container_disk, high_risk=True)(
+                node=node,
+                vmid=vmid,
+                size=size,
+                disk=disk,
+                digest=digest,
+                approval_token=approval_token,
                 target=target,
             )
 
@@ -1301,3 +1462,71 @@ class LogToolsPlugin(RegistryPluginBase):
                 until=until,
                 target=target,
             )
+
+
+class PBSToolsPlugin(RegistryPluginBase):
+    def register(self, server: Any) -> None:
+        @server.tool_registry.tool(description=PBS_GET_DATASTORES_DESC)
+        def pbs_get_datastores(
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "pbs_get_datastores", lambda ts: ts.pbs_tools.get_datastores, expected_service="PBS")(target=target)
+
+        @server.tool_registry.tool(description=PBS_GET_TASKS_DESC)
+        def pbs_get_tasks(
+            limit: Annotated[int, Field(description="Maximum number of tasks to return", ge=1, le=500, default=50)] = 50,
+            running_only: Annotated[bool, Field(description="Only return currently running tasks", default=False)] = False,
+            store: Annotated[Optional[str], Field(description="Filter tasks by datastore name", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "pbs_get_tasks", lambda ts: ts.pbs_tools.get_tasks, expected_service="PBS")(
+                limit=limit, running_only=running_only, store=store, target=target
+            )
+
+        @server.tool_registry.tool(description=PBS_GET_TASK_LOG_DESC)
+        def pbs_get_task_log(
+            upid: Annotated[str, Field(description="Unique Process ID of the PBS task")],
+            start: Annotated[int, Field(description="Start line for pagination", ge=0, default=0)] = 0,
+            limit: Annotated[int, Field(description="Maximum log lines to return", ge=1, le=500, default=500)] = 500,
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "pbs_get_task_log", lambda ts: ts.pbs_tools.get_task_log, expected_service="PBS")(
+                upid=upid, start=start, limit=limit, target=target
+            )
+
+        @server.tool_registry.tool(description=PBS_GET_DISKS_DESC)
+        def pbs_get_disks(
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "pbs_get_disks", lambda ts: ts.pbs_tools.get_disks, expected_service="PBS")(target=target)
+
+        @server.tool_registry.tool(description=PBS_GET_ZFS_DESC)
+        def pbs_get_zfs(
+            pool: Annotated[Optional[str], Field(description="ZFS pool name to query", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(server, "pbs_get_zfs", lambda ts: ts.pbs_tools.get_zfs, expected_service="PBS")(pool=pool, target=target)
+
+        @server.tool_registry.tool(description=PBS_VERIFY_DATASTORE_DESC)
+        def pbs_verify_datastore(
+            store: Annotated[str, Field(description="PBS datastore name to verify")],
+            ignore_verified: Annotated[bool, Field(description="Skip chunks already verified within retention", default=True)] = True,
+            outdated_after: Annotated[Optional[int], Field(description="Re-verify chunks older than this many days", default=None)] = None,
+            approval_token: Annotated[Optional[str], Field(description="Approval token for high-risk operation", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(
+                server, "pbs_verify_datastore", lambda ts: ts.pbs_tools.verify_datastore,
+                high_risk=True, expected_service="PBS"
+            )(store=store, ignore_verified=ignore_verified, outdated_after=outdated_after, approval_token=approval_token, target=target)
+
+        @server.tool_registry.tool(description=PBS_SCRUB_ZFS_DESC)
+        def pbs_scrub_zfs(
+            pool: Annotated[str, Field(description="PBS ZFS pool name to scrub")],
+            approval_token: Annotated[Optional[str], Field(description="Approval token for high-risk operation", default=None)] = None,
+            target: Annotated[Optional[str], Field(description="Configured PBS target name", default=None)] = None,
+        ) -> Any:
+            return self._wrap_sync(
+                server, "pbs_scrub_zfs", lambda ts: ts.pbs_tools.scrub_zfs,
+                high_risk=True, expected_service="PBS"
+            )(pool=pool, approval_token=approval_token, target=target)
