@@ -291,3 +291,166 @@ def test_shared_local_port_rejected_even_with_distinct_ssh_gateways():
         Config.model_validate(
             {"targets": {"a": target("opa", 22), "b": target("opb", 2222)}}
         )
+
+
+def test_service_normalization_and_validation():
+    from proxmox_mcp.config.models import ProxmoxConfig
+
+    pve = ProxmoxConfig(host="pve.example")
+    assert pve.service == "PVE"
+    assert pve.port == 8006
+
+    pbs_default = ProxmoxConfig(host="pbs.example", service="pbs")
+    assert pbs_default.service == "PBS"
+    assert pbs_default.port == 8007
+
+    pbs_custom = ProxmoxConfig(host="pbs.example", service="pbs", port=9007)
+    assert pbs_custom.service == "PBS"
+    assert pbs_custom.port == 9007
+
+    with pytest.raises(ValueError):
+        ProxmoxConfig(host="pbs.example", service=123)
+
+    auth = {"user": "u", "token_name": "t", "token_value": "v"}
+    with pytest.raises(ValueError):
+        Config.model_validate({
+            "targets": {"bad": {"host": "pbs.example", "service": 123, "auth": auth}},
+        })
+
+
+def test_pbs_target_defaults_port_8007():
+    auth = {"user": "u", "token_name": "t", "token_value": "v"}
+    config = Config.model_validate({
+        "targets": {
+            "pbs_default": {
+                "host": "pbs.example",
+                "service": "pbs",
+                "kind": "pbs",
+                "auth": auth,
+            },
+            "pbs_explicit_port": {
+                "host": "pbs2.example",
+                "port": 9007,
+                "service": "PBS",
+                "kind": "pbs",
+                "auth": auth,
+            },
+            "pve_default": {
+                "host": "pve.example",
+                "auth": auth,
+            },
+        }
+    })
+    registry = TargetRegistry(config)
+    t1 = registry.resolve("pbs_default", expected_service="PBS")
+    assert t1.config.port == 8007
+    assert t1.config.service == "PBS"
+    assert t1.kind == "pbs"
+
+    t2 = registry.resolve("pbs_explicit_port")
+    assert t2.config.port == 9007
+    assert t2.config.service == "PBS"
+
+    t3 = registry.resolve("pve_default")
+    assert t3.config.port == 8006
+    assert t3.config.service == "PVE"
+
+
+def test_pbs_target_auto_resolution_preserves_vm_ssh():
+    auth = {"user": "u", "token_name": "t", "token_value": "v"}
+    vm_ssh_profile = {
+        "100": {
+            "host": "vm.example",
+            "user": "operator",
+            "key_file": "/path/to/key",
+            "known_hosts_file": "/path/to/known_hosts",
+        }
+    }
+    config = Config.model_validate({
+        "targets": {
+            "pve1": {
+                "host": "pve1.example",
+                "service": "PVE",
+                "auth": auth,
+                "vm_ssh": vm_ssh_profile,
+            },
+            "pbs1": {
+                "host": "pbs1.example",
+                "service": "PBS",
+                "auth": auth,
+            },
+        }
+    })
+    registry = TargetRegistry(config)
+
+    resolved_pbs = registry.resolve(expected_service="PBS")
+    assert resolved_pbs.name == "pbs1"
+    assert resolved_pbs.config.service == "PBS"
+
+    resolved_pve = registry.resolve(expected_service="PVE")
+    assert resolved_pve.name == "pve1"
+    assert resolved_pve.config.service == "PVE"
+    assert "100" in resolved_pve.vm_ssh
+    assert resolved_pve.vm_ssh["100"].host == "vm.example"
+
+    with pytest.raises(ValueError, match="Multiple Proxmox targets are configured"):
+        registry.resolve()
+
+
+def test_cross_service_rejection():
+    auth = {"user": "u", "token_name": "t", "token_value": "v"}
+    config = Config.model_validate({
+        "targets": {
+            "pve1": {"host": "pve1.example", "service": "PVE", "auth": auth},
+            "pbs1": {"host": "pbs1.example", "service": "PBS", "auth": auth},
+        }
+    })
+    registry = TargetRegistry(config)
+
+    with pytest.raises(ValueError, match="Target 'pve1' is configured as PVE, not PBS"):
+        registry.resolve("pve1", expected_service="PBS")
+
+    with pytest.raises(ValueError, match="Target 'pbs1' is configured as PBS, not PVE"):
+        registry.resolve("pbs1", expected_service="PVE")
+
+
+def test_missing_or_multiple_pbs_service_resolution():
+    auth = {"user": "u", "token_name": "t", "token_value": "v"}
+    config_no_pbs = Config.model_validate({
+        "targets": {
+            "pve1": {"host": "pve1.example", "service": "PVE", "auth": auth},
+            "pve2": {"host": "pve2.example", "service": "PVE", "auth": auth},
+        }
+    })
+    registry_no_pbs = TargetRegistry(config_no_pbs)
+    with pytest.raises(ValueError, match="No PBS target is configured"):
+        registry_no_pbs.resolve(expected_service="PBS")
+
+    config_multi_pbs = Config.model_validate({
+        "targets": {
+            "pbs1": {"host": "pbs1.example", "service": "PBS", "auth": auth},
+            "pbs2": {"host": "pbs2.example", "service": "PBS", "auth": auth},
+        }
+    })
+    registry_multi_pbs = TargetRegistry(config_multi_pbs)
+    with pytest.raises(ValueError, match="Multiple PBS targets are configured"):
+        registry_multi_pbs.resolve(expected_service="PBS")
+
+
+def test_proxmox_manager_passes_pbs_service_and_default_port():
+    from unittest.mock import MagicMock, patch
+    from proxmox_mcp.config.models import AuthConfig, ProxmoxConfig
+    from proxmox_mcp.core.proxmox import ProxmoxManager
+
+    mock_api = MagicMock()
+    mock_api.version.get.return_value = {"version": "3.2"}
+    with patch("proxmox_mcp.core.proxmox.ProxmoxAPI", return_value=mock_api) as api_cls:
+        ProxmoxManager(
+            ProxmoxConfig(host="pbs.example", service="pbs"),
+            AuthConfig(user="u@pbs", token_name="t", token_value="v"),
+        )
+    assert api_cls.call_count == 1
+    kwargs = api_cls.call_args.kwargs
+    assert kwargs["service"] == "PBS"
+    assert kwargs["port"] == 8007
+

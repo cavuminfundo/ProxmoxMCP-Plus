@@ -48,9 +48,22 @@ class ProxmoxConfig(BaseModel):
     port: int = 8006  # Optional: API port (default: 8006)
     timeout: int = 30  # Optional: API timeout in seconds (default: 30)
     verify_ssl: StrictBool = True  # Optional: SSL verification (default: True)
-    service: str = "PVE"  # Optional: Service type (default: PVE)
+    service: Literal["PVE", "PBS"] = "PVE"
     session_pool_size: int = Field(default=1, ge=1, le=32)
     session_pool_timeout: float = Field(default=30.0, gt=0, le=300, allow_inf_nan=False)
+
+    @field_validator("service", mode="before")
+    @classmethod
+    def _normalize_service(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.upper()
+        return v
+
+    @model_validator(mode="after")
+    def _default_pbs_port(self) -> ProxmoxConfig:
+        if self.service == "PBS" and "port" not in self.model_fields_set:
+            self.port = 8007
+        return self
 
 
 class APITunnelConfig(BaseModel):
@@ -99,16 +112,29 @@ class TargetConfig(BaseModel):
     timeout: int = 30
     verify_ssl: StrictBool = True
     allow_insecure_tls: StrictBool = False
-    service: str = "PVE"
+    service: Literal["PVE", "PBS"] = "PVE"
     session_pool_size: int = Field(default=1, ge=1, le=32)
     session_pool_timeout: float = Field(default=30.0, gt=0, le=300, allow_inf_nan=False)
     auth: AuthConfig
-    kind: Literal["cluster", "standalone"] = "standalone"
+    kind: Literal["cluster", "standalone", "pbs"] = "standalone"
     readonly: StrictBool = False
     api_tunnel: Optional[APITunnelConfig] = None
     ssh: Optional[SSHConfig] = None
     vm_ssh: VMSSHProfiles = Field(default_factory=dict)
     command_policy: Optional[CommandPolicyConfig] = None
+
+    @field_validator("service", mode="before")
+    @classmethod
+    def _normalize_service(cls, v: object) -> object:
+        if isinstance(v, str):
+            return v.upper()
+        return v
+
+    @model_validator(mode="after")
+    def _default_pbs_port(self) -> TargetConfig:
+        if self.service == "PBS" and "port" not in self.model_fields_set:
+            self.port = 8007
+        return self
 
 
 class LoggingConfig(BaseModel):
@@ -148,9 +174,42 @@ class SecurityConfig(BaseModel):
 class CommandPolicyConfig(BaseModel):
     """Policy controls for execute_* command tools."""
     mode: Literal["deny_all", "allowlist", "audit_only"] = "deny_all"
-    allow_patterns: List[str] = Field(default_factory=list)
+    allow_patterns: List[str] = Field(
+        default_factory=lambda: [
+            r"^lsblk(?:\s+.*)?$",
+            r"^df(?:\s+.*)?$",
+            r"^growpart(?:\s+.*)?$",
+            r"^resize2fs(?:\s+.*)?$",
+            r"^xfs_growfs(?:\s+.*)?$",
+            r"^systemctl(?:\s+.*)?$",
+            r"^ip(?:\s+.*)?$",
+            r"^ss(?:\s+.*)?$",
+            r"^findmnt(?:\s+.*)?$",
+            r"^parted(?:\s+.*)?$",
+            r"^zpool\s+(status|list|iostat|get)(?:\s+.*)?$",
+            r"^zpool\s+scrub\s+[A-Za-z][A-Za-z0-9_.:-]*$",
+            r"^smartctl\s+(?:-[aHiIlj]|--scan|--info|--health|--all|--json)(?:\s+(?:-[aHiIlj]|--scan|--info|--health|--all|--json))*(?:\s+[A-Za-z0-9_./-]+)*$",
+            r"^zramctl(\s+(--output|--bytes|--raw|--noheadings|--json|-[onbj])([=\s][A-Za-z0-9_,.:/-]+)?)*$",
+            r"^sysctl(\s+(-[anN]|--all|--names|--values))*(\s+[A-Za-z0-9_./-]+)*$",
+            r"^apt(-get)?\s+(update|list|show|policy|dist-upgrade|full-upgrade|check)(?:\s+.*)?$",
+            r"^apt-cache\s+(policy|show|search|madison|depends|rdepends)(?:\s+.*)?$",
+            r"^du(?:\s+(?:(?-i:-[shxkabcm]+)|(?-i:-d)\s+\d+|--max-depth=\d+|--summarize|--human-readable|--one-file-system|--total|--apparent-size|--bytes))*(?:\s+[A-Za-z0-9_./][A-Za-z0-9_./-]*)*$",
+            r"^ls(?:\s+(?:(?-i:-[lahtrS1dF]+)|--all|--almost-all|--human-readable|--reverse|--size|--classify))*(?:\s+[A-Za-z0-9_./][A-Za-z0-9_./-]*)*$",
+            r"^journalctl(?:\s+(?:--no-pager|--utc|--reverse|--catalog|--all|--quiet|--dmesg|--boot(?:=(?:[+-]?\d+|[0-9a-fA-F]{32}(?:[+-]\d+)?|all))?|(?-i:-b)(?:\s+(?:[+-]?\d+|[0-9a-fA-F]{32}(?:[+-]\d+)?|all))?|(?-i:-u)\s+[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|--unit=[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|(?-i:-n)\s+\d+|--lines=\d+|(?-i:-p)\s+[A-Za-z0-9.]+|--priority=[A-Za-z0-9.]+|--since=(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.:+-]+)|--since\s+(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.+][A-Za-z0-9_.:+-]*)|--until=(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.:+-]+)|--until\s+(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.+][A-Za-z0-9_.:+-]*)))*$",
+        ]
+    )
     deny_patterns: List[str] = Field(
-        default_factory=lambda: [r"(^|\s)rm\s+-rf(\s|$)", r":\(\)\{:\|:\&\};:"]
+        default_factory=lambda: [
+            r"(^|\s)rm\s+-rf(\s|$)",
+            r":\(\)\{:\|:\&\};:",
+            r"(^|\s)apt(-get)?\s+(remove|purge|autoremove|dpkg|upgrade)(\s|$)",
+            r"(^|\s)apt(-get|-cache)?(?=\s)[^\r\n]*\s(?:-o|-c|(?:--option|--config-file)(?:\s|=|$))",
+            r"(^|\s)zpool\s+(destroy|create|export|offline|detach|remove|labelclear|reguid|split)(\s|$)",
+            r"(^|\s)zpool\s+scrub\s+-s(\s|$)",
+            r"(^|\s)sysctl\s+(-w|--write|--system|-p)(\s|=|$)",
+            r"(^|\s)zramctl\s+.*(--reset|--size|-r|-s)(\s|=|$)",
+            r"(^|\s)journalctl\s+.*(--vacuum-size|--vacuum-time|--vacuum-files|--rotate|--flush|--relinquish-var|--smart-relinquish-var|--sync|--update-catalog|--setup-keys)(\s|=|$)",
+        ]
     )
     require_approval_token: bool = False
     approval_token: Optional[str] = None
@@ -174,6 +233,12 @@ class CommandPolicyConfig(BaseModel):
             "import_cloud_image",
             "download_template",
             "execute_node_command",
+            "pbs_verify_datastore",
+            "pbs_scrub_zfs",
+            "upgrade_apt_packages",
+            "restart_node_service",
+            "resize_vm_disk",
+            "resize_container_disk",
         ]
     )
     high_risk_require_approval_token: bool = False
