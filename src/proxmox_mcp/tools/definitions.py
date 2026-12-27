@@ -104,6 +104,7 @@ Parameters:
 node*        - Host node name (e.g. 'pve')
 vmid*        - VM ID number (e.g. '105')
 memory       - RAM in MiB (e.g. 4096)
+balloon      - Minimum/target balloon RAM in MiB (0 disables ballooning, must be <= memory)
 cores        - CPU cores per socket
 sockets      - CPU sockets
 name         - New VM name (DNS label)
@@ -126,12 +127,27 @@ the selected target's command_policy.high_risk_* settings.
 Cloud-init fields take effect at the guest's next boot. Firmware settings may
 remain pending until the VM is stopped and started.
 
-This tool cannot grow a disk and has no balloon parameter. For those, and for a resource-only change
+This tool cannot grow a disk. For disk resizing, and for a resource-only change
 on an existing VM, use update_vm_resources.
 
 Examples:
 update_vm_config node='pve' vmid='105' memory=4096 ciuser='hola' sshkeys='ssh-ed25519 AAAA... ci@host'
 update_vm_config node='pve' vmid='105' bios='ovmf' secure_boot=true tpm=true storage='local-lvm'"""
+
+RESIZE_VM_DISK_DESC = """Resize / extend a virtual machine disk.
+
+Extends the size of a VM disk (e.g. scsi0, virtio0, sata0, ide0). Disk shrinking
+is not supported by Proxmox and will be rejected.
+
+Parameters:
+node*   - Host node name (e.g. 'pve')
+vmid*   - VM ID number (e.g. '100')
+disk*   - Disk identifier to resize (e.g. 'scsi0', 'virtio0', 'sata0', 'ide0')
+size*   - New size or size increment (e.g. '+10G', '50G'). Negative sizes are rejected.
+digest  - Optional configuration digest for optimistic concurrency control
+
+Returns task UPID and background job ID.
+"""
 
 GET_VM_IP_ADDRESSES_DESC = """Get a running VM's network interfaces and IP addresses via the QEMU guest agent.
 
@@ -353,6 +369,21 @@ memory: New memory limit in MiB (optional)
 swap: New swap limit in MiB (optional)
 disk_gb: Additional disk size in GiB to add (optional)
 disk: Disk identifier to resize (default 'rootfs')
+"""
+
+RESIZE_CONTAINER_DISK_DESC = """Resize / extend an LXC container disk.
+
+Extends the size of a container disk or mount point (e.g. rootfs, mp0). Disk shrinking
+is not supported by Proxmox and will be rejected.
+
+Parameters:
+node*   - Host node name (e.g. 'pve')
+vmid*   - Container ID number (e.g. '100')
+size*   - New size or size increment (e.g. '+10G', '20G'). Negative sizes are rejected.
+disk    - Disk/mountpoint identifier (default: 'rootfs', e.g. 'rootfs', 'mp0')
+digest  - Optional configuration digest for optimistic concurrency control
+
+Returns task UPID and background job ID.
 """
 
 CREATE_CONTAINER_DESC = """Create a new LXC container from an OS template (not an ISO).

@@ -1,5 +1,6 @@
 """ISO and template management tools for Proxmox MCP."""
 from typing import List, Dict, Optional, Any
+from concurrent.futures import ThreadPoolExecutor
 import json
 from urllib.parse import urlsplit
 from mcp.types import TextContent as Content
@@ -53,67 +54,93 @@ class ISOTools(ProxmoxTool):
     ) -> List[Dict]:
         """Get storage content filtered by type across nodes/storages."""
         results = InventoryList()
-        read_shared: set = set()
-        shared_failed: Dict[str, List[str]] = {}
         try:
             nodes = _as_list(self.proxmox.nodes.get())
         except Exception as e:
             self._handle_error("list nodes", e)
 
+        target_nodes: List[str] = []
         for n in nodes:
             node_name = _get(n, "node")
             if not node_name:
                 continue
             if node and node_name != node:
                 continue
+            target_nodes.append(node_name)
 
+        def list_node_storages(node_name: str) -> tuple[str, List[Any], Optional[str]]:
             try:
-                storages = _as_list(self.proxmox.nodes(node_name).storage.get())
+                return node_name, _as_list(self.proxmox.nodes(node_name).storage.get()), None
             except Exception as node_error:
                 self.logger.warning(
                     "Skipping node %s while listing storage content: %s",
                     node_name,
                     node_error,
                 )
-                results.warnings.append(_log_safe(node_name) + ": " + _log_safe(node_error))
-                continue
+                return node_name, [], _log_safe(node_name) + ": " + _log_safe(node_error)
+
+        node_storages: List[tuple[str, List[Any]]] = []
+        if target_nodes:
+            with ThreadPoolExecutor(max_workers=min(10, len(target_nodes))) as executor:
+                p1_futures = [executor.submit(list_node_storages, n_name) for n_name in target_nodes]
+                for node_name, storages, warning in [f.result() for f in p1_futures]:
+                    if warning:
+                        results.warnings.append(warning)
+                    else:
+                        node_storages.append((node_name, storages))
+
+        local_jobs: List[tuple[str, str]] = []
+        shared_candidates: Dict[str, List[str]] = {}
+        for node_name, storages in node_storages:
             for s in storages:
                 storage_name = _get(s, "storage")
                 if not storage_name:
                     continue
                 if storage and storage_name != storage:
                     continue
-
-                # Check if storage supports this content type
-                content_types = _get(s, "content", "")
-                if content_type not in content_types:
+                if content_type not in _get(s, "content", ""):
                     continue
+                if is_shared_storage(s):
+                    shared_candidates.setdefault(storage_name, []).append(node_name)
+                else:
+                    local_jobs.append((node_name, storage_name))
 
-                # A shared storage is listed by every node; read it from the first one that answers.
-                shared = is_shared_storage(s)
-                if shared and storage_name in read_shared:
-                    continue
-
-                try:
-                    content = _as_list(
-                        self.proxmox.nodes(node_name).storage(storage_name).content.get(
-                            content=content_type
-                        )
+        def read_storage(node_name: str, storage_name: str) -> tuple[List[Dict[str, Any]], List[str]]:
+            try:
+                content = _as_list(
+                    self.proxmox.nodes(node_name).storage(storage_name).content.get(
+                        content=content_type
                     )
-                    for item in content:
-                        item["_node"] = node_name
-                        item["_storage"] = storage_name
-                        results.append(item)
-                    if shared:
-                        read_shared.add(storage_name)
-                        # Another node answered, so an earlier failure no longer leaves a gap.
-                        for earlier in shared_failed.pop(storage_name, ()):
-                            results.warnings.remove(earlier)
-                except Exception as error:
-                    warning = _log_safe(storage_name) + ": " + _log_safe(error)
-                    results.warnings.append(warning)
-                    if shared:
-                        shared_failed.setdefault(storage_name, []).append(warning)
+                )
+                return [
+                    {**item, "_node": node_name, "_storage": storage_name}
+                    for item in content
+                ], []
+            except Exception as error:
+                return [], [_log_safe(storage_name) + ": " + _log_safe(error)]
+
+        def read_shared_storage(storage_name: str, candidate_nodes: List[str]) -> tuple[List[Dict[str, Any]], List[str]]:
+            storage_warnings: List[str] = []
+            for node_name in candidate_nodes:
+                items, errs = read_storage(node_name, storage_name)
+                if not errs:
+                    return items, []
+                storage_warnings.extend(errs)
+            return [], storage_warnings
+
+        phase2_tasks = [
+            (read_storage, (node_name, storage_name))
+            for node_name, storage_name in local_jobs
+        ] + [
+            (read_shared_storage, (storage_name, candidate_nodes))
+            for storage_name, candidate_nodes in shared_candidates.items()
+        ]
+        if phase2_tasks:
+            with ThreadPoolExecutor(max_workers=min(10, len(phase2_tasks))) as executor:
+                p2_futures = [executor.submit(fn, *args) for fn, args in phase2_tasks]
+                for items, warns in [f.result() for f in p2_futures]:
+                    results.extend(items)
+                    results.warnings.extend(warns)
 
         if not results and results.warnings:
             raise RuntimeError("Storage content inventory is unavailable: " + "; ".join(results.warnings))

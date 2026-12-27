@@ -17,6 +17,7 @@ detailed VM information might be temporarily unavailable.
 """
 from proxmox_mcp.tools.storage_selection import select_storage
 from proxmox_mcp.tools.guest_config import bridge_name, parse_device, vm_firmware, vm_media
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import math
@@ -220,6 +221,7 @@ class VMTools(ProxmoxTool):
         secure_boot: bool = False,
         tpm: bool = False,
         storage: Optional[str] = None,
+        balloon: Optional[int] = None,
     ) -> List[Content]:
         """Update sizing and cloud-init settings of an existing QEMU VM.
 
@@ -245,6 +247,12 @@ class VMTools(ProxmoxTool):
             if memory < 16:
                 raise ValueError("memory must be at least 16 MiB")
             payload["memory"] = int(memory)
+        if balloon is not None:
+            if balloon < 0:
+                raise ValueError("balloon must be >= 0 (0 disables ballooning)")
+            if memory is not None and balloon > memory:
+                raise ValueError("balloon cannot exceed memory")
+            payload["balloon"] = int(balloon)
         if cores is not None:
             if cores < 1:
                 raise ValueError("cores must be at least 1")
@@ -326,11 +334,65 @@ class VMTools(ProxmoxTool):
         notes = []
         if cloud_init_fields & payload.keys():
             notes.append("cloud-init settings are applied by the guest at its next boot")
-        if {"memory", "cores", "sockets"} & payload.keys():
+        if {"memory", "balloon", "cores", "sockets"} & payload.keys():
             notes.append("sizing changes on a running VM stay pending until it is restarted")
         if {"bios", "efidisk0", "tpmstate0"} & payload.keys():
             notes.append("firmware changes may remain pending until the VM is stopped and started; verify the guest firmware state before relying on Secure Boot")
         return self._json_fmt({"vmid": vmid, "node": node, "applied": applied, "notes": notes})
+
+    def resize_vm_disk(
+        self,
+        node: str,
+        vmid: str,
+        disk: str,
+        size: str,
+        digest: Optional[str] = None,
+        approval_token: Optional[str] = None,
+    ) -> List[Content]:
+        """Resize / extend a virtual machine disk.
+
+        Parameters:
+            node: Host node name.
+            vmid: VM ID number as a string.
+            disk: Disk identifier to resize (e.g. 'scsi0', 'virtio0', 'sata0', 'ide0').
+            size: New size or size increment (e.g. '+10G', '50G').
+            digest: Optional configuration digest.
+            approval_token: Optional approval token consumed by the target-aware wrapper.
+        """
+        _ = approval_token
+        _vm_reference(node, vmid)
+
+        if not isinstance(disk, str) or not re.fullmatch(r"^(scsi|virtio|sata|ide)[0-9]+$", disk):
+            raise ValueError(f"Invalid VM disk identifier: '{disk}'. Must match (scsi|virtio|sata|ide)<number>")
+
+        if not isinstance(size, str):
+            raise ValueError("Size must be a string")
+        if size.startswith("-"):
+            raise ValueError(f"Disk shrinking is not supported: size cannot be negative ('{size}')")
+        if not re.fullmatch(r"^\+?[0-9]+(\.[0-9]+)?[KMGT]?$", size):
+            raise ValueError(f"Invalid size format: '{size}'. Must match ^\\+?[0-9]+(\\.[0-9]+)?[KMGT]?$")
+
+        params: Dict[str, Any] = {"disk": disk, "size": size}
+        if digest is not None:
+            params["digest"] = digest
+
+        try:
+            task_upid = self.proxmox.nodes(node).qemu(vmid).resize.put(**params)
+            job = self._register_background_job(
+                tool_name="resize_vm_disk",
+                summary=f"Resize VM {vmid} disk {disk} by {size} on {node}",
+                node=node,
+                upid=task_upid,
+                metadata={"vmid": str(vmid), "disk": disk, "size": size},
+                retry_spec={"kind": "vm.resize", "params": {"node": node, "vmid": str(vmid), "disk": disk, "size": size}},
+                retry_factory=lambda: self.proxmox.nodes(node).qemu(vmid).resize.put(**params),
+                cancel_factory=lambda upid: self.proxmox.nodes(node).tasks(upid).delete(),
+            )
+            return [Content(type="text", text=f"Disk resize initiated.\nTask ID: {task_upid}\nJob ID: {job['job_id'] if job else 'n/a'}")]
+        except Exception as e:
+            if "does not exist" in str(e).lower() or "not found" in str(e).lower():
+                raise ValueError(f"VM {vmid} not found on node {node}") from e
+            return self._err("resize_vm_disk", e)
 
     def get_vm_ip_addresses(self, node: str, vmid: str) -> List[Content]:
         """Return the guest's interfaces and addresses via the QEMU guest agent.
@@ -424,55 +486,54 @@ class VMTools(ProxmoxTool):
 
         result = []
         warnings = []
-        try:
-            for node in nodes:
-                node_name = node.get("node") if isinstance(node, dict) else None
-                if not node_name:
-                    self.logger.warning(
-                        "Skipping unexpected node entry while gathering VM list: %s",
-                        node,
-                    )
-                    continue
-                try:
-                    vms = self.proxmox.nodes(node_name).qemu.get()
-                except Exception as node_error:
-                    self.logger.warning(
-                        "Unable to list VMs on node %s: %s", _log_safe(node_name), _log_safe(node_error)
-                    )
-                    warnings.append(_log_safe(node_name) + ": " + _log_safe(node_error))
-                    continue
+        nodes_to_query: list[str] = []
+        for node in nodes:
+            node_name = node.get("node") if isinstance(node, dict) else None
+            if not node_name:
+                self.logger.warning(
+                    "Skipping unexpected node entry while gathering VM list: %s",
+                    node,
+                )
+                continue
+            nodes_to_query.append(node_name)
 
+        def fetch_node(node_name: str) -> tuple[list[dict[str, Any]], Optional[str]]:
+            try:
+                vms = self.proxmox.nodes(node_name).qemu.get()
+                node_vms: list[dict[str, Any]] = []
                 for vm in vms:
                     vmid = vm["vmid"]
-                    # Get VM config for CPU cores
                     try:
                         config = self.proxmox.nodes(node_name).qemu(vmid).config.get()
-                        result.append({
-                            "vmid": vmid,
-                            "name": vm["name"],
-                            "status": vm["status"],
-                            "node": node_name,
-                            "cpus": config.get("cores", "N/A"),
-                            "memory": {
-                                "used": vm.get("mem", 0),
-                                "total": vm.get("maxmem", 0)
-                            }
-                        })
+                        cpus = config.get("cores", "N/A")
                     except Exception:
-                        # Fallback if can't get config
-                        result.append({
-                            "vmid": vmid,
-                            "name": vm["name"],
-                            "status": vm["status"],
-                            "node": node_name,
-                            "cpus": "N/A",
-                            "memory": {
-                                "used": vm.get("mem", 0),
-                                "total": vm.get("maxmem", 0)
-                            }
-                        })
-        except Exception as e:
-            self._handle_error("get VMs", e)
+                        cpus = "N/A"
+                    node_vms.append({
+                        "vmid": vmid,
+                        "name": vm["name"],
+                        "status": vm["status"],
+                        "node": node_name,
+                        "cpus": cpus,
+                        "memory": {
+                            "used": vm.get("mem", 0),
+                            "total": vm.get("maxmem", 0),
+                        },
+                    })
+                return node_vms, None
+            except Exception as node_error:
+                self.logger.warning(
+                    "Unable to list VMs on node %s: %s", _log_safe(node_name), _log_safe(node_error)
+                )
+                return [], _log_safe(node_name) + ": " + _log_safe(node_error)
+
+        if nodes_to_query:
+            with ThreadPoolExecutor(max_workers=min(10, max(1, len(nodes_to_query)))) as executor:
+                futures = [executor.submit(fetch_node, name) for name in nodes_to_query]
+                for node_vms, warning in [f.result() for f in futures]:
+                    if warning:
+                        warnings.append(warning)
+                    else:
+                        result.extend(node_vms)
 
         if not result and warnings:
             raise RuntimeError("VM inventory is unavailable: " + "; ".join(warnings))
