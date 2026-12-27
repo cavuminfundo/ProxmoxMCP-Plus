@@ -742,3 +742,74 @@ GET_APPROVAL_STATUS_DESC = """Check a queued high-risk operation by operation_id
 failed, denied, expired or unknown, with its result once finished. Never returns approval secrets."""
 
 LIST_PENDING_APPROVALS_DESC = """List high-risk operations waiting for human approval, with sanitized summaries."""
+
+GET_APT_UPDATES_DESC = """Get list of available APT package updates for a specific Proxmox node.
+
+Parameters:
+node* - Name/ID of node to query (e.g. 'proxmox1')
+
+Example:
+[{"package": "pve-manager", "title": "PVE Manager", "version": "8.2.4", "old_version": "8.2.2"}]"""
+
+REFRESH_APT_REPOSITORIES_DESC = """Refresh APT package repositories (apt-get update) for a specific Proxmox node.
+
+Parameters:
+node* - Name/ID of node to query (e.g. 'proxmox1')
+
+Example:
+{"status": "task_started", "upid": "UPID:proxmox1:000123..."}"""
+
+UPGRADE_APT_PACKAGES_DESC = """Trigger an APT package upgrade (apt-get dist-upgrade) via Proxmox PVE API for a node.
+
+Parameters:
+node* - Name/ID of node to upgrade (e.g. 'proxmox1')
+
+Example:
+{"status": "task_started", "upid": "UPID:proxmox1:000123..."}"""
+
+GET_NODE_DISKS_DESC = """List physical disks, partitions, size, and wearout status on a Proxmox node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')"""
+
+GET_SMART_STATUS_DESC = """Get SMART health attributes, temperature, and wearout info for a specific disk on a node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')
+disk* - Disk device identifier (e.g. '/dev/sda', 'nvme0n1')"""
+
+GET_NODE_JOURNAL_DESC = """Get recent systemd journal logs from a Proxmox host node for troubleshooting.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')
+last_lines - Number of log lines to retrieve (default: 100)"""
+
+GET_NODE_SERVICES_DESC = """List systemd services and their active running status on a Proxmox host node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')"""
+
+RESTART_NODE_SERVICE_DESC = """Restart a specific systemd service on a Proxmox host node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')
+service* - Service name (e.g. 'pve-cluster', 'pvedaemon', 'pveproxy')"""
+
+GET_NODE_NETWORK_DESC = """Get network interfaces configuration (bridges, bonds, IPs) for a Proxmox node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')"""
+
+GET_NODE_TASKS_DESC = """Get history of active and recent tasks/operations executed on a Proxmox host node.
+
+Parameters:
+node* - Proxmox node name (e.g. 'proxmox1')
+limit - Maximum task entries to retrieve (default: 50)"""
+
+PBS_GET_DATASTORES_DESC = """Get PBS datastores and their current status (used/total space)."""
+PBS_GET_TASKS_DESC = """Get task history from PBS with optional filters for limit, running_only and store."""
+PBS_GET_TASK_LOG_DESC = """Get PBS task log output for a given UPID."""
+PBS_GET_DISKS_DESC = """List physical disks and SMART status from PBS host."""
+PBS_GET_ZFS_DESC = """Get PBS ZFS pool status and topology."""
+PBS_VERIFY_DATASTORE_DESC = """Start a background verification job on a PBS datastore."""
+PBS_SCRUB_ZFS_DESC = """Start a background ZFS scrub on a PBS ZFS pool."""
