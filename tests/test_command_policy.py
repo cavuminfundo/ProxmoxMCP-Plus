@@ -245,6 +245,8 @@ def test_default_policy_blocks_unlisted_commands_and_prefixes(command):
         "journalctl --boot=0",
         "journalctl --since=-1h",
         'journalctl --since "2026-11-25 00:00:00" --until "2026-11-26 00:00:00" --no-pager',
+        "apt-get update -qy",
+        "apt-get dist-upgrade --no-install-recommends",
     ],
 )
 def test_command_policy_allows_all_default_diagnostic_and_maintenance_commands(command):
@@ -266,9 +268,13 @@ def test_command_policy_allows_all_default_diagnostic_and_maintenance_commands(c
         ("apt upgrade", "CMD_POLICY_DENY_PATTERN"),
         ("apt-get update -o APT::Update::Pre-Invoke::=/bin/sh", "CMD_POLICY_DENY_PATTERN"),
         ("apt-get dist-upgrade -oDpkg::Options::=--force-confold", "CMD_POLICY_DENY_PATTERN"),
+        ("apt-get update -qo APT::Update::Pre-Invoke::=/bin/sh", "CMD_POLICY_DENY_PATTERN"),
+        ("apt-get dist-upgrade -yoDpkg::Options::=--force-confold", "CMD_POLICY_DENY_PATTERN"),
         ("apt-get update -c/tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
+        ("apt-get update -qc /tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
         ("apt-cache policy -c /tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
         ("apt-cache policy -c/tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
+        ("apt-cache policy -yc/tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
         ("apt-get update --option=APT::Update::Pre-Invoke::=/bin/sh", "CMD_POLICY_DENY_PATTERN"),
         ("apt-get update --config-file /tmp/apt.conf", "CMD_POLICY_DENY_PATTERN"),
         ("sysctl -w vm.swappiness=10", "CMD_POLICY_DENY_PATTERN"),

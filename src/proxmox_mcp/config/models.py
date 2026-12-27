@@ -203,7 +203,7 @@ class CommandPolicyConfig(BaseModel):
             r"(^|\s)rm\s+-rf(\s|$)",
             r":\(\)\{:\|:\&\};:",
             r"(^|\s)apt(-get)?\s+(remove|purge|autoremove|dpkg|upgrade)(\s|$)",
-            r"(^|\s)apt(-get|-cache)?(?=\s)[^\r\n]*\s(?:-o|-c|(?:--option|--config-file)(?:\s|=|$))",
+            r"(^|\s)apt(-get|-cache)?(?=\s)[^\r\n]*\s(?:-[a-zA-Z]*[oc]|(?:--option|--config-file)(?:\s|=|$))",
             r"(^|\s)zpool\s+(destroy|create|export|offline|detach|remove|labelclear|reguid|split)(\s|$)",
             r"(^|\s)zpool\s+scrub\s+-s(\s|$)",
             r"(^|\s)sysctl\s+(-w|--write|--system|-p)(\s|=|$)",
