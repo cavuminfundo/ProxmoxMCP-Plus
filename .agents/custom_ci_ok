@@ -1,0 +1,8 @@
+Approved specialized CI exemption (Decision 1A): .github/workflows/ci.yml is intentionally
+custom and cannot be replaced by cavuminfundo/ci-toolkit standard-ci.yml@v1 because it
+enforces requirements beyond standard-ci.yml:
+- Postgres 17 service container (postgres:17-alpine) for OAuth persistence tests (MCP_OAUTH_TEST_DATABASE_URL)
+- Hash-pinned dependency installation (pip install --require-hashes -r requirements/runtime.lock)
+- Multi-version Python matrix (3.11, 3.12) and Windows contract suite (windows-latest)
+- Static/security/release gates: ruff check ., mypy src --ignore-missing-imports, branch coverage gate (python scripts/check_coverage.py coverage.json --require-branches), python -m build, twine check dist/*, python scripts/check_release.py --dist dist, pip-audit CycloneDX SBOM (sbom.json), jq empty manifest.json
+- Hardened container runtime smoke test (--cap-drop ALL --security-opt no-new-privileges:true)
