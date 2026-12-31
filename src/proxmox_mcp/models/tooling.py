@@ -41,7 +41,7 @@ def result_status(result: Any) -> str:
         result = result.model_dump()
     if isinstance(result, dict):
         code = str(result.get("code", ""))
-        if code.startswith(("CMD_POLICY_", "OP_POLICY_")) and not result_succeeded(result):
+        if code.startswith(("CMD_POLICY_", "OP_POLICY_", "PROTECTED_VMID_")) and not result_succeeded(result):
             return "denied"
         if code == "INCOMPLETE_INVENTORY" or result.get("status") == "partial":
             return "partial"

@@ -173,7 +173,7 @@ class SecurityConfig(BaseModel):
 
 class CommandPolicyConfig(BaseModel):
     """Policy controls for execute_* command tools."""
-    mode: Literal["deny_all", "allowlist", "audit_only"] = "deny_all"
+    mode: Literal["deny_all", "allowlist", "denylist", "audit_only"] = "deny_all"
     allow_patterns: List[str] = Field(
         default_factory=lambda: [
             r"^lsblk(?:\s+.*)?$",
@@ -198,19 +198,39 @@ class CommandPolicyConfig(BaseModel):
             r"^journalctl(?:\s+(?:--no-pager|--utc|--reverse|--catalog|--all|--quiet|--dmesg|--boot(?:=(?:[+-]?\d+|[0-9a-fA-F]{32}(?:[+-]\d+)?|all))?|(?-i:-b)(?:\s+(?:[+-]?\d+|[0-9a-fA-F]{32}(?:[+-]\d+)?|all))?|(?-i:-u)\s+[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|--unit=[A-Za-z0-9_.@:][A-Za-z0-9_.@:-]*|(?-i:-n)\s+\d+|--lines=\d+|(?-i:-p)\s+[A-Za-z0-9.]+|--priority=[A-Za-z0-9.]+|--since=(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.:+-]+)|--since\s+(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.+][A-Za-z0-9_.:+-]*)|--until=(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.:+-]+)|--until\s+(?:'[^'\"`$;|&<>\\\r\n]+'|\"[^'\"`$;|&<>\\\r\n]+\"|[A-Za-z0-9_.+][A-Za-z0-9_.:+-]*)))*$",
         ]
     )
+    # Disjoint flag groups keep every deny pattern strictly linear O(n); (?-i:...) preserves case-sensitive flags.
     deny_patterns: List[str] = Field(
         default_factory=lambda: [
-            r"(^|\s)rm\s+-rf(\s|$)",
-            r":\(\)\{:\|:\&\};:",
-            r"(^|\s)apt(-get)?\s+(remove|purge|autoremove|dpkg|upgrade)(\s|$)",
-            r"(^|\s)apt(-get|-cache)?(?=\s)[^\r\n]*\s(?:-[a-zA-Z]*[oc]|(?:--option|--config-file)(?:\s|=|$))",
-            r"(^|\s)zpool\s+(destroy|create|export|offline|detach|remove|labelclear|reguid|split)(\s|$)",
-            r"(^|\s)zpool\s+scrub\s+-s(\s|$)",
-            r"(^|\s)sysctl\s+(-w|--write|--system|-p)(\s|=|$)",
-            r"(^|\s)zramctl\s+.*(--reset|--size|-r|-s)(\s|=|$)",
-            r"(^|\s)journalctl\s+.*(--vacuum-size|--vacuum-time|--vacuum-files|--rotate|--flush|--relinquish-var|--smart-relinquish-var|--sync|--update-catalog|--setup-keys)(\s|=|$)",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?rm['\"]?\s+[^\r\n;&|]*--no-preserve-root(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?rm['\"]?(?:\s+(?:-[a-qs-z0-9]+|--(?!recursive\b)[a-z0-9=-]+))*\s+(?:-[a-z]*r[a-z]*|--recursive)(?:\s+[^\s;&|]+)*?\s+['\"]?(?:/+\*?\.?/*|/+[^/\s;&|`\"'*]+(?:/+(?:\*/*|\.(?:/\*?)?)?)?|/[^\s;&|`\"']*/\.\.?(?:/[^\s;&|`\"']*)?)['\"]?(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?rm['\"]?(?:\s+(?:-[a-qs-z0-9]+|--(?!recursive\b)[a-z0-9=-]+))*\s+['\"]?(?:/+\*?\.?/*|/+[^/\s;&|`\"'*]+(?:/+(?:\*/*|\.(?:/\*?)?)?)?|/[^\s;&|`\"']*/\.\.?(?:/[^\s;&|`\"']*)?)['\"]?(?:\s+[^\r\n;&|]*)?\s+(?:-[a-z]*r[a-z]*|--recursive)(?=\s|$|[;&|)`\"'])",
+            r":\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:mkfs(?:\.[a-z0-9_+-]+)?|mke2fs)['\"]?(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:wipefs|blkdiscard)['\"]?(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?dd['\"]?\s+[^\r\n;&|]*(?:\bof=|>{1,2}\s*)['\"]?/+dev/(?!null\b|zero\b)",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?parted['\"]?\s+[^\r\n;&|]*\b(?:mklabel|mktable|rm)(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:fdisk['\"]?(?!\s+(?:(?-i:-(?:l|lu|ul|s|v|V))|--list|--show-size|--version)(?=\s|$|[;&|)`\"']))|sfdisk['\"]?(?!\s+(?:(?-i:-(?:l|lu|ul|d|s|v|V))|--list|--dump|--show-size|--version)(?=\s|$|[;&|)`\"'])))(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?sgdisk['\"]?(?=\s)[^\r\n;&|]*(?:--zap(?:-all)?|--clear|--delete|\s-[a-z]*[zdo][a-z0-9]*(?=\s|$|[;&|)`\"']))",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?shred['\"]?\s+[^\r\n;&|]*['\"]?/+dev/",
+            r"(?:^|(?:[;&|(`]|\r|\n)\s*|(?:^|[\s;&|(`\"'])(?:then|do|else)\s+|(?:^|[\s;&|(`\"'])sudo(?:\s+(?:-[ugchp]\s+\S+|-(?![ugchp](?:\s|$))[a-z0-9=-]+))*\s+(?:(?:env(?:\s+(?:-[a-z0-9]+|[a-z_][a-z0-9_]*=\S+))*|nice(?:\s+-n\s+-?\d+)?|ionice(?:\s+-[cn]\s*\d+)*|timeout\s+\S+|command|exec|nohup)\s+)?|(?:^|[\s;&|(`\"'])(?:env(?:\s+(?:-[a-z0-9]+|[a-z_][a-z0-9_]*=\S+))*|nice(?:\s+-n\s+-?\d+)?|ionice(?:\s+-[cn]\s*\d+)*|timeout\s+\S+|command|exec|nohup)\s+|(?:^|[\s;&|(`\"'])(?:(?:ba|da|z|a|k)?sh|su)\s+[^\r\n;&|]*-c\s+['\"]?)\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:shutdown|reboot|poweroff|halt)['\"]?(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:tel)?init['\"]?\s+[06](?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?systemctl['\"]?(?:\s+--?[a-z0-9=-]+)*\s+(?:reboot|poweroff|halt|kexec|rescue|emergency|mask|isolate\s+(?:rescue|emergency|poweroff|reboot|halt|runlevel[016])(?:\.target)?|(?:disable|stop)\s+(?:[^\r\n;&|]*\s)?(?:sshd?|networking|systemd-networkd|pve[^\s;&|]*)(?:\.(?:service|socket|target))?)(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?ip['\"]?(?:\s+-[a-z0-9]+)*\s+(?:l(?:ink)?\s+set\s+[^\r\n;&|]*\bdown|a(?:ddr(?:ess)?)?\s+flush|r(?:oute)?\s+flush)(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:ip6?tables['\"]?\s+[^\r\n;&|]*(?:(?-i:-F)|--flush)(?=\s|$|[;&|)`\"'])|nft['\"]?\s+flush\s+ruleset(?=\s|$|[;&|)`\"']))",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?zpool['\"]?\s+(?:destroy|create|export|offline|detach|remove|labelclear|reguid|split)(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?zpool['\"]?\s+scrub\s+-s(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?zfs['\"]?\s+destroy(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?(?:lv|vg|pv)remove['\"]?(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?docker['\"]?\s+(?:(?:system|volume)\s+prune|volume\s+(?:rm|remove))(?=\s|$|[;&|)`\"'])|(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?docker(?:\s+compose|-compose)['\"]?(?:\s+(?:-[fp]\s+\S+|-(?![fp](?:\s|$)|-)[a-z0-9=-]+|--(?:file|project-name|project-directory|profile|env-file)\s+\S+|--[a-z0-9-]+=\S+))*\s+down\s+[^\r\n;&|]*(?:-v\b|--volumes\b)",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?apt(?:-get)?['\"]?(?:\s+(?:-t\s+\S+|-(?!t(?:\s|$))[a-z0-9=-]+))*\s+(?:remove|purge|autoremove|dpkg|upgrade)(?=\s|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?apt(?:-get|-cache)?['\"]?(?=\s)[^\r\n;&|]*\s(?:-[a-zA-Z]*[oc]|(?:--option|--config-file)(?:\s|=|$|[;&|)`\"']))",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?sysctl['\"]?(?=\s)[^\r\n;&|]*(?:\s(?:-w|--write|--system|--load|-f|-p\S*)(?=\s|=|$|[;&|)`\"'])|[a-z0-9_.-]+=)",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?zramctl['\"]?\s+[^\r\n;&|]*(?:--reset|--size|-r|-s)(?:\s|=|$|[;&|)`\"'])",
+            r"(?:^|[\s;&|(`\"'])\\?(?:/(?:usr/)?s?bin/)?['\"]?journalctl['\"]?\s+[^\r\n;&|]*(?:--vacuum-size|--vacuum-time|--vacuum-files|--rotate|--flush|--relinquish-var|--smart-relinquish-var|--sync|--update-catalog|--setup-keys)(?:\s|=|$|[;&|)`\"'])",
         ]
     )
+    protected_vmids: List[int] = Field(default_factory=list)
+    protected_names: List[str] = Field(default_factory=list)
     require_approval_token: bool = False
     approval_token: Optional[str] = None
     high_risk_mode: Literal["disabled", "audit_only", "enforce", "approval"] = "audit_only"
@@ -243,6 +263,46 @@ class CommandPolicyConfig(BaseModel):
     )
     high_risk_require_approval_token: bool = False
     high_risk_approval_token: Optional[str] = None
+
+    @field_validator("protected_vmids", mode="before")
+    @classmethod
+    def _normalize_protected_vmids(cls, value: object) -> object:
+        if not isinstance(value, list):
+            return value
+        normalized: List[int] = []
+        seen: set[int] = set()
+        for item in value:
+            if isinstance(item, bool):
+                raise ValueError("protected_vmids entries must be positive integers, not booleans")
+            if isinstance(item, int):
+                vmid = item
+            elif isinstance(item, str):
+                stripped = item.strip()
+                if re.fullmatch(r"[0-9]+", stripped) is None:
+                    raise ValueError(f"invalid protected VMID {item!r}; expected a positive integer")
+                vmid = int(stripped)
+            else:
+                raise ValueError(f"invalid protected VMID {item!r}; expected a positive integer")
+            if vmid <= 0:
+                raise ValueError(f"protected VMID must be positive, got {vmid}")
+            if vmid not in seen:
+                normalized.append(vmid)
+                seen.add(vmid)
+        return normalized
+
+    @field_validator("protected_names")
+    @classmethod
+    def _normalize_protected_names(cls, value: List[str]) -> List[str]:
+        normalized: List[str] = []
+        seen: set[str] = set()
+        for raw_name in value:
+            name = raw_name.strip().casefold()
+            if not name:
+                raise ValueError("protected_names entries must not be empty")
+            if name not in seen:
+                normalized.append(name)
+                seen.add(name)
+        return normalized
 
     @model_validator(mode="after")
     def validate_approval_mode(self) -> "CommandPolicyConfig":

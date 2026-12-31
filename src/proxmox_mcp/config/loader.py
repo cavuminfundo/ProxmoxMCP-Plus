@@ -181,6 +181,12 @@ def load_config(config_path: Optional[str] = None) -> Config:
         high_risk_operations = _parse_csv_env("COMMAND_POLICY_HIGH_RISK_OPERATIONS")
         if high_risk_operations is not None:
             command_policy["high_risk_operations"] = high_risk_operations
+        protected_vmids = _parse_csv_env("COMMAND_POLICY_PROTECTED_VMIDS")
+        if protected_vmids:
+            command_policy["protected_vmids"] = protected_vmids
+        protected_names = _parse_csv_env("COMMAND_POLICY_PROTECTED_NAMES")
+        if protected_names:
+            command_policy["protected_names"] = protected_names
 
         config_data = {
             'proxmox': {
