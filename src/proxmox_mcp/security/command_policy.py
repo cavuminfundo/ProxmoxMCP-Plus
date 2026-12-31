@@ -616,9 +616,7 @@ def enforce_protected_guest_policy(
         if mode == "snapshot" and not all_flag:
             return
         if all_flag:
-            raise ProtectedGuestError(
-                "Backup with all=True and non-snapshot mode would affect protected guests"
-            )
+            raise ProtectedGuestError("Backup with all=True would affect protected guests")
     if tool_name == "execute_node_command":
         decision = policy.evaluate_protected_host_command(str(bound_args.get("command") or ""))
         if not decision.allowed:
@@ -667,6 +665,9 @@ def enforce_protected_job_policy(
     tool_name, vmids, names, volids, selector, is_safe_snapshot_backup = extract_job_targets(job)
     if is_safe_snapshot_backup:
         return
+    _, sources = _job_sources(job)
+    if tool_name == "create_backup" and any(bool(src.get("all")) for src in sources):
+        raise ProtectedGuestError("Backup with all=True would affect protected guests")
     decision = policy.evaluate_protected_target(
         vmids=vmids,
         names=names,
@@ -676,7 +677,6 @@ def enforce_protected_job_policy(
     if not decision.allowed:
         raise ProtectedGuestError(decision.message)
 
-    _, sources = _job_sources(job)
     node = next((src["node"] for src in reversed(sources) if src.get("node")), None)
     storage = next((src["storage"] for src in reversed(sources) if src.get("storage")), None)
     volid = next((src["volid"] for src in reversed(sources) if src.get("volid")), None)

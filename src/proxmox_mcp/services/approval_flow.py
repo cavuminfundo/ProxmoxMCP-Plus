@@ -14,14 +14,20 @@ from mcp.types import TextContent
 
 from proxmox_mcp.models.tooling import ToolResult, result_succeeded
 from proxmox_mcp.security.access import authorize_client
-from proxmox_mcp.security.command_policy import OP_POLICY_APPROVAL_QUEUED, approved_operation
+from proxmox_mcp.security.command_policy import (
+    OP_POLICY_APPROVAL_QUEUED,
+    approved_operation,
+    enforce_protected_guest_policy,
+    enforce_protected_job_policy,
+)
 from proxmox_mcp.security.resources import validate_guest_id, validate_segment
 from proxmox_mcp.security.sanitization import sanitize_string
 
 from .approval_listener import ApprovalListener
 from .approvals import ApprovalRecord, ApprovalStore, PasswordGate, EXECUTING
+from .tool_wrappers import _READ_ONLY_TOOLS
 
-JOB_TOOLS = frozenset({"retry_job", "reconcile_job"})
+JOB_TOOLS = frozenset({"retry_job", "reconcile_job", "cancel_job"})
 _SEGMENT_ARGS = ("node", "target_node", "storage", "snapname")
 _GUEST_ARGS = ("vmid", "source_vmid", "target_vmid")
 
@@ -188,10 +194,14 @@ class ApprovalRuntime:
         target = server.target_registry.resolve(record.target)
         if target.readonly:
             raise ValueError(f"Target '{target.name}' is configured read-only")
-        handler = resolve_handler(server.target_tools(target.name), payload["handler"])
+        toolset = server.target_tools(target.name)
+        handler = resolve_handler(toolset, payload["handler"])
         args, kwargs = list(payload["args"]), dict(payload["kwargs"])
         bound = inspect.signature(handler).bind(*args, **kwargs)
+        bound.apply_defaults()
+        policy = server.target_command_policies[target.name]
         operations = [record.tool_name]
+        job = None
         if record.tool_name in JOB_TOOLS:
             job = server.target_job_stores[target.name].get_job(str(bound.arguments["job_id"]))
             operations.append(str(job.get("tool_name") or ""))
@@ -199,9 +209,27 @@ class ApprovalRuntime:
             if not server.tool_exposure_policy.allows(operation):
                 raise ValueError(f"Tool '{operation}' is disabled by the current tool exposure policy")
             authorize_client(server.config.mcp.client_permissions, payload["principal"], operation, target.name)
-            decision = server.target_command_policies[target.name].evaluate_operation(operation)
+            decision = policy.evaluate_operation(operation)
             if not decision.allowed and decision.code != OP_POLICY_APPROVAL_QUEUED:
                 raise ValueError(decision.message)
+        if job is not None:
+            enforce_protected_job_policy(
+                policy,
+                job,
+                read_only_tools=_READ_ONLY_TOOLS,
+                target_service=target.config.service,
+                proxmox_api=toolset.vm_tools.proxmox,
+            )
+        else:
+            enforce_protected_guest_policy(
+                policy,
+                record.tool_name,
+                bound.arguments,
+                read_only_tools=_READ_ONLY_TOOLS,
+                target_service=target.config.service,
+                proxmox_api=toolset.vm_tools.proxmox,
+                resolve_container_targets=toolset.container_tools._resolve_targets,
+            )
         validate_resource_arguments(bound.arguments)
         return lambda: handler(*args, **kwargs)
 

@@ -11,7 +11,13 @@ import anyio
 from proxmox_mcp.services.tool_registry import ToolRegistryPlugin, approval_context
 from proxmox_mcp.models.tooling import result_succeeded, result_status
 from proxmox_mcp.security.access import authorize_client, client_principal
-from proxmox_mcp.security.command_policy import OP_POLICY_APPROVAL_QUEUED, KEY_MANAGEMENT_OPERATION
+from proxmox_mcp.security.command_policy import (
+    KEY_MANAGEMENT_OPERATION,
+    OP_POLICY_APPROVAL_QUEUED,
+    ProtectedGuestError,
+    enforce_protected_guest_policy,
+    enforce_protected_job_policy,
+)
 
 def _log_safe(value: object, max_length: int = 200) -> str:
     return str(value).replace("\r", "").replace("\n", "")[:max_length]
@@ -43,6 +49,49 @@ def _approval_queued(server: Any, decision: Any) -> bool:
 
 class RegistryPluginBase(ToolRegistryPlugin):
     """Shared wrappers for metrics and operation policy."""
+
+    def _enforce_protected_policy(
+        self,
+        server: Any,
+        tool_name: str,
+        handler_factory: Callable[[Any], Callable[..., Any]],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        resolved_target: Any,
+    ) -> None:
+        policy = server.target_command_policies[resolved_target.name]
+        if not policy.has_protected_guests or tool_name in _READ_ONLY_TOOLS:
+            return
+        toolset = server.target_tools(resolved_target.name)
+        handler = handler_factory(toolset)
+        if tool_name in {"retry_job", "reconcile_job", "cancel_job"}:
+            # JobsTools methods do not accept approval_token.
+            bind_kwargs = {k: v for k, v in kwargs.items() if k != "approval_token"}
+            bound = inspect.signature(handler).bind(*args, **bind_kwargs)
+            bound.apply_defaults()
+            job = server.target_job_stores[resolved_target.name].get_job(
+                str(bound.arguments.get("job_id") or "")
+            )
+            enforce_protected_job_policy(
+                policy,
+                job,
+                read_only_tools=_READ_ONLY_TOOLS,
+                target_service=resolved_target.config.service,
+                proxmox_api=toolset.vm_tools.proxmox,
+            )
+            return
+        bound = inspect.signature(handler).bind(*args, **kwargs)
+        bound.apply_defaults()
+        enforce_protected_guest_policy(
+            policy,
+            tool_name,
+            bound.arguments,
+            read_only_tools=_READ_ONLY_TOOLS,
+            target_service=resolved_target.config.service,
+            proxmox_api=toolset.vm_tools.proxmox,
+            resolve_container_targets=toolset.container_tools._resolve_targets,
+        )
 
     def _enforce_operation_policy(
         self,
@@ -127,6 +176,14 @@ class RegistryPluginBase(ToolRegistryPlugin):
                         f"Target '{resolved_target.name}' is configured read-only; "
                         f"tool '{tool_name}' is not permitted"
                     )
+                self._enforce_protected_policy(
+                    server,
+                    tool_name,
+                    handler_factory,
+                    args,
+                    kwargs,
+                    resolved_target=resolved_target,
+                )
                 needs_approval = self._enforce_operation_policy(
                     server,
                     tool_name,
@@ -160,6 +217,9 @@ class RegistryPluginBase(ToolRegistryPlugin):
                 success = result_succeeded(result)
                 outcome = result_status(result)
                 return result
+            except ProtectedGuestError:
+                outcome = "denied"
+                raise
             finally:
                 latency_ms = (time.perf_counter() - start) * 1000.0
                 server.metrics.observe(tool_name, latency_ms=latency_ms, success=success, target=resolved_target.name if resolved_target is not None else "unresolved", outcome=outcome)
@@ -189,6 +249,14 @@ class RegistryPluginBase(ToolRegistryPlugin):
                         f"Target '{resolved_target.name}' is configured read-only; "
                         f"tool '{tool_name}' is not permitted"
                     )
+                self._enforce_protected_policy(
+                    server,
+                    tool_name,
+                    handler_factory,
+                    args,
+                    kwargs,
+                    resolved_target=resolved_target,
+                )
                 needs_approval = self._enforce_operation_policy(
                     server,
                     tool_name,
@@ -210,6 +278,9 @@ class RegistryPluginBase(ToolRegistryPlugin):
                 success = result_succeeded(result)
                 outcome = result_status(result)
                 return result
+            except ProtectedGuestError:
+                outcome = "denied"
+                raise
             finally:
                 latency_ms = (time.perf_counter() - start) * 1000.0
                 server.metrics.observe(tool_name, latency_ms=latency_ms, success=success, target=resolved_target.name if resolved_target is not None else "unresolved", outcome=outcome)

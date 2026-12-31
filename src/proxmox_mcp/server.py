@@ -27,6 +27,7 @@ from proxmox_mcp.mcp_http_auth import MCPBearerAuthMiddleware
 from proxmox_mcp.mcp_oauth_provider import build_oauth_from_env
 from proxmox_mcp.observability import ToolMetrics
 from proxmox_mcp.security import CommandPolicyGate
+from proxmox_mcp.security.command_policy import effective_command_policy
 from proxmox_mcp.services import (
     BUILTIN_TOOL_NAMES,
     JobStore,
@@ -140,7 +141,10 @@ class ProxmoxMCPServer:
             )
         self.target_command_policies = {
             name: CommandPolicyGate(
-                self.target_registry.resolve(name).command_policy or self.config.command_policy
+                effective_command_policy(
+                    self.config.command_policy,
+                    self.target_registry.resolve(name).command_policy,
+                )
             )
             for name in self.target_registry.names
         }

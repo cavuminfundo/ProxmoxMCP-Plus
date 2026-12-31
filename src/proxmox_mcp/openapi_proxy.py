@@ -28,9 +28,16 @@ from proxmox_mcp.services.tool_registry import ToolExposurePolicy
 from proxmox_mcp.services.tool_catalog import BUILTIN_TOOL_NAMES
 from proxmox_mcp.security.sanitization import sanitize_string
 from proxmox_mcp.security.access import authorize_client
-from proxmox_mcp.security.command_policy import OP_POLICY_APPROVAL_QUEUED
+from proxmox_mcp.security.command_policy import (
+    OP_POLICY_APPROVAL_QUEUED,
+    PROTECTED_VMID_DENIED,
+    ProtectedGuestError,
+    effective_command_policy,
+    enforce_protected_job_policy,
+)
 from proxmox_mcp.services.approval_flow import approvals_sqlite_path, queue_job_request
 from proxmox_mcp.services.approvals import ApprovalStore
+from proxmox_mcp.services.tool_wrappers import _READ_ONLY_TOOLS
 
 LOGGER = logging.getLogger(__name__)
 
@@ -253,6 +260,8 @@ def create_app(
     command_policy: Any | None = None,
     command_policies: dict[str, Any] | None = None,
     target_readonly: dict[str, bool] | None = None,
+    target_services: dict[str, str] | None = None,
+    require_target_policies: bool = False,
     tool_exposure_policy: Any | None = None,
     client_permissions: dict[str, Any] | None = None,
     approval_store: Any | None = None,
@@ -328,6 +337,7 @@ def create_app(
     app.state.command_policies = configured_policies
     app.state.command_policy = command_policy
     app.state.target_readonly = configured_readonly
+    app.state.target_services = dict(target_services or {})
     app.state.security_warnings = _security_warnings(
         api_key=api_key,
         strict_auth=strict_auth,
@@ -420,6 +430,15 @@ def create_app(
             return JSONResponse(status_code=404, content={"status": "not_found", "message": "Job was not found"})
         if isinstance(error, ReadOnlyTargetError):
             return JSONResponse(status_code=403, content={"status": "forbidden", "message": "Target is read-only"})
+        if isinstance(error, ProtectedGuestError):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "status": "forbidden",
+                    "code": PROTECTED_VMID_DENIED,
+                    "message": "Operation targets a protected guest",
+                },
+            )
         if isinstance(error, PermissionError):
             return JSONResponse(status_code=403, content={"status": "forbidden", "message": "Job operation requires approval"})
         if isinstance(error, JobConflictError):
@@ -432,6 +451,31 @@ def create_app(
         if getattr(app.state, "target_readonly", {}).get(target, False):
             raise ReadOnlyTargetError(f"Target {target!r} is configured read-only")
 
+    def _enforce_protected_job(
+        target: str,
+        job_store_local: Any,
+        job_id: str,
+        job: dict[str, Any] | None = None,
+    ) -> None:
+        if not require_target_policies and command_policies is None and command_policy is None:
+            return
+        policy = app.state.command_policies.get(target)
+        if policy is None:
+            if require_target_policies:
+                raise ProtectedGuestError("Command policy unavailable for target")
+            return
+        if not getattr(policy, "has_protected_guests", False):
+            return
+        job_record = job_store_local.get_job(job_id) if job is None else job
+        service = app.state.target_services.get(target, "PVE")
+        enforce_protected_job_policy(
+            policy,
+            job_record,
+            read_only_tools=_READ_ONLY_TOOLS,
+            target_service=service,
+            proxmox_api=job_store_local.proxmox,
+        )
+
     def _enforce_job_retry_policy(
         target: str,
         job_store_local: Any,
@@ -442,6 +486,7 @@ def create_app(
         job = job_store_local.get_job(job_id)
         operation_name = str(job.get("tool_name") or "")
         _authorize_job(operation_name, target)
+        _enforce_protected_job(target, job_store_local, job_id, job=job)
         policy = getattr(app.state, "command_policies", {}).get(target)
         if policy is None:
             return None
@@ -536,6 +581,7 @@ def create_app(
             target_name, job_store_local = _require_job_store(target)
             _authorize_job('cancel_job', target_name)
             _enforce_target_mutation(target_name)
+            _enforce_protected_job(target_name, job_store_local, job_id)
             payload = job_store_local.cancel_job(job_id)
             return JSONResponse(status_code=202, content=payload)
         except Exception as exc:  # noqa: BLE001
@@ -651,6 +697,7 @@ def main() -> None:
     job_stores: dict[str, Any] = {}
     command_policies: dict[str, Any] = {}
     target_readonly: dict[str, bool] = {}
+    target_services: dict[str, str] = {}
     proxmox_managers: list[Any] = []
     approval_store: Any | None = None
     config = None
@@ -692,9 +739,10 @@ def main() -> None:
                     poll_cache_ttl=config.jobs.poll_cache_ttl,
                 )
                 command_policies[target_name] = CommandPolicyGate(
-                    target.command_policy or config.command_policy
+                    effective_command_policy(config.command_policy, target.command_policy)
                 )
                 target_readonly[target_name] = target.readonly
+                target_services[target_name] = target.config.service
         except Exception as exc:  # noqa: BLE001
             if config is not None and config.targets:
                 _close_job_resources(job_stores, proxmox_managers)
@@ -704,6 +752,7 @@ def main() -> None:
             job_stores.clear()
             command_policies.clear()
             target_readonly.clear()
+            target_services.clear()
             proxmox_managers.clear()
     if config is not None and config.approval.enabled:
         # Proxy only queues; the MCP server process owns the listener and executes.
@@ -724,6 +773,8 @@ def main() -> None:
             rate_limit_rpm=args.rate_limit_rpm,
             command_policies=command_policies,
             target_readonly=target_readonly,
+            target_services=target_services,
+            require_target_policies=True,
             client_permissions=config.mcp.client_permissions if config is not None else None,
             tool_exposure_policy=ToolExposurePolicy(known_tools=BUILTIN_TOOL_NAMES, allowlist=config.mcp.tool_allowlist, denylist=config.mcp.tool_denylist) if config is not None else None,
             approval_store=approval_store,

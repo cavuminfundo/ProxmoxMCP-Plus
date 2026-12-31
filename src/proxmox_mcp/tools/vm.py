@@ -30,6 +30,11 @@ from proxmox_mcp.config.models import VMSSHProfiles
 from proxmox_mcp.tools.base import ProxmoxTool, _log_safe, completeness_content
 from proxmox_mcp.tools._delete_authorisation import _can_delete_guest
 from proxmox_mcp.tools.console.manager import VMConsoleManager
+from proxmox_mcp.security.command_policy import (
+    PROTECTED_VMID_DENIED,
+    ProtectedGuestError,
+    enforce_protected_guest_policy,
+)
 from proxmox_mcp.security.resources import validate_segment
 from proxmoxer.core import ResourceException
 
@@ -1374,6 +1379,28 @@ Clone Configuration:
         """Execute a command in a running VM using the selected transport."""
         try:
             if self.command_policy is not None:
+                try:
+                    enforce_protected_guest_policy(
+                        self.command_policy,
+                        "execute_vm_command",
+                        {"node": node, "vmid": vmid, "command": command},
+                        read_only_tools=frozenset(),
+                        target_service="PVE",
+                        proxmox_api=self.proxmox,
+                    )
+                except ProtectedGuestError as exc:
+                    policy_result = ToolResult(
+                        success=False,
+                        code=PROTECTED_VMID_DENIED,
+                        message="Command execution blocked by protected guest policy",
+                        data={"reason": str(exc)},
+                    )
+                    return [
+                        Content(
+                            type="text",
+                            text=policy_result.model_dump_json(indent=2),
+                        )
+                    ]
                 decision = self.command_policy.evaluate(
                     command, approval_token=approval_token
                 )

@@ -10,7 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from mcp.types import TextContent as Content
 from proxmox_mcp.models import ToolResult
 from proxmox_mcp.security.command_policy import (
-    KEY_MANAGEMENT_OPERATION, OP_POLICY_APPROVAL_QUEUED, approved_operation,
+    KEY_MANAGEMENT_OPERATION,
+    OP_POLICY_APPROVAL_QUEUED,
+    PROTECTED_VMID_DENIED,
+    ProtectedGuestError,
+    approved_operation,
+    enforce_protected_guest_policy,
 )
 from proxmox_mcp.security.resources import validate_segment, validate_guest_id
 from proxmox_mcp.security.ssh_keys import validate_container_ssh_keys
@@ -105,6 +110,14 @@ class ContainerTools(ProxmoxTool):
 
     def _err(self, action: str, e: Exception) -> List[Content]:
         self._handle_error(action, e)
+
+    def _protected_guest_denied(self, reason: str) -> List[Content]:
+        return self._json_fmt(ToolResult(
+            success=False,
+            code=PROTECTED_VMID_DENIED,
+            message="Command execution blocked by protected guest policy",
+            data={"reason": reason},
+        ).model_dump())
 
     # ---------- helpers ----------
     def _cluster_ct_pairs(self, node: Optional[str]) -> Optional[List[Tuple[str, Dict]]]:
@@ -934,6 +947,17 @@ class ContainerTools(ProxmoxTool):
             )
         try:
             if self.command_policy is not None:
+                try:
+                    enforce_protected_guest_policy(
+                        self.command_policy,
+                        "execute_container_command",
+                        {"selector": selector, "command": command},
+                        read_only_tools=frozenset(),
+                        target_service="PVE",
+                        proxmox_api=self.proxmox,
+                    )
+                except ProtectedGuestError as exc:
+                    return self._protected_guest_denied(str(exc))
                 decision = self.command_policy.evaluate(command, approval_token=approval_token)
                 if not decision.allowed:
                     policy_result = ToolResult(
@@ -956,6 +980,10 @@ class ContainerTools(ProxmoxTool):
                     ),
                 )
             node, vmid, _label = targets[0]
+            if self.command_policy is not None:
+                protected = self.command_policy.evaluate_protected_target(vmids=(vmid,), names=(_label,))
+                if not protected.allowed:
+                    return self._protected_guest_denied(protected.message)
             exec_result = self.console_manager.execute_command(node, str(vmid), command)
             import json as _json
             return [Content(type="text", text=_json.dumps(exec_result, indent=2))]
